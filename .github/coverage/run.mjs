@@ -13,6 +13,15 @@ const cases=fs.mkdtempSync(path.resolve('.coverage-cases-'));
 try {
  const raw=path.join(tmp,'raw');
  fs.mkdirSync(raw);
+ const run=args=>{
+  const result=spawnSync(process.execPath,args,{cwd:root,env:{...process.env,SUDOKU_COVERAGE_RAW:raw},stdio:'inherit'});
+  if(result.error)throw result.error;
+  if(result.status!==0)throw Error('Instrumented unit tests did not pass: '+(result.status??result.signal));
+ };
+ const rawCount=()=>fs.readdirSync(raw).length;
+ run(['--import','.github/coverage/node-unit-coverage.mjs','--test','tests/game.test.ts']);
+ if(!rawCount())throw Error('No unit coverage was produced');
+ const nUnit=rawCount();
  const n="browser.spec.ts";
  const src=fs.readFileSync(path.join('tests',n),'utf8');
  const target=/^(import\s+\{[^\n}]*\btest\b[^\n}]*\}\s+from\s+)["']@playwright\/test["'];?$/gm;
@@ -21,6 +30,7 @@ try {
  const r=spawnSync(process.execPath,[path.resolve('node_modules/@playwright/test/cli.js'),'test','--config=.github/coverage/playwright.config.mjs'],{cwd:root,env:{...process.env,SUDOKU_COVERAGE_RAW:raw,SUDOKU_COVERAGE_CASES:cases,SUDOKU_COVERAGE_OUTPUT:path.join(tmp,'output')},stdio:'inherit'});
  if(r.error)throw r.error;
  if(r.status!==0)throw Error('Browser tests failed: '+(r.status??r.signal));
+ if(rawCount()<=nUnit)throw Error('Browser did not return coverage');
  const measured=cov.createCoverageMap({});
  const known=new Set(scope.map(p=>path.resolve(p)));
  for(const n of fs.readdirSync(raw).sort()){
@@ -35,7 +45,7 @@ try {
   ins.instrumentSync(fs.readFileSync(absolute,'utf8'),absolute);
   const exists=measured.files().includes(absolute);
   const hit=exists?measured.fileCoverageFor(absolute):cov.createFileCoverage(ins.lastFileCoverage());
-  if(exists&&JSON.stringify(hit.statementMap)!==JSON.stringify(ins.lastFileCoverage().statementMap))throw Error('Unexpected source coordinates: '+file);
+  if(exists)for(const key of ['statementMap','fnMap','branchMap'])if(JSON.stringify(hit[key])!==JSON.stringify(ins.lastFileCoverage()[key]))throw Error('Unexpected source coordinates: '+file+' '+key);
   const sum=hit.toSummary();totals.merge(sum);
   const lines=hit.getLineCoverage();
   const missing=Object.keys(lines).filter(n=>lines[n]===0).map(Number).sort((a,b)=>a-b);
