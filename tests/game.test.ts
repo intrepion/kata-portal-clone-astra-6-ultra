@@ -257,3 +257,47 @@ test("every chamber can be solved by carrying its cube through the same portal c
     assert.equal(game.state.completed, true);
   }
 });
+
+test("a nearby cube cannot be picked up through the back of the camera", () => {
+  const game = new Game(1);
+  game.state.cube = {
+    x: game.state.position.x,
+    y: game.state.position.y + 1.6,
+    z: game.state.position.z + 1,
+  };
+  assert.equal(game.interact(), false);
+  assert.equal(game.state.held, false);
+  game.state.yaw = Math.PI;
+  assert.equal(game.interact(), true);
+  assert.equal(game.state.held, true);
+});
+
+test("falling cubes reset and a carried cube returns to spawn after a player fall", () => {
+  const game = new Game(1);
+  const events: string[] = [];
+  game.onEvent = (event) => events.push(event);
+  game.state.cube = { x: 0, y: -7.1, z: 0 };
+  game.update(1 / 120, idle);
+  assert.deepEqual(game.state.cube, game.level.cube);
+  assert.ok(events.includes("cube-reset"));
+
+  game.state.held = true;
+  game.state.position = { x: 0, y: -7.1, z: 0 };
+  game.state.grounded = false;
+  game.update(1 / 120, idle);
+  assert.deepEqual(game.state.position, game.level.spawn);
+  assert.deepEqual(game.state.cube, game.level.cube);
+  assert.equal(game.state.held, false);
+  assert.ok(events.includes("respawn"));
+});
+
+test("an invalid level selection starts the first chamber and the ceiling clamps upward movement", () => {
+  const game = new Game(NaN);
+  assert.equal(game.level.id, 1);
+  game.state.position.y = 5.25;
+  game.state.velocity.y = 5;
+  game.state.grounded = false;
+  game.update(1 / 120, idle);
+  assert.ok(game.state.position.y < 5.25);
+  assert.equal(game.state.velocity.y, 0);
+});
