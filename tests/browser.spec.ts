@@ -376,3 +376,77 @@ test.describe("touchscreen layout", () => {
     await noGLError(page);
   });
 });
+
+test("desktop drag rotates the view and releasing without a drag shoots a portal", async ({
+  page,
+}) => {
+  await fallbackMouse(page);
+  await start(page);
+  const canvas = page.locator("#game-canvas");
+  const rect = (await canvas.boundingBox())!;
+  const x = rect.x + rect.width * 0.55;
+  const y = rect.y + rect.height * 0.55;
+  const yaw = await page.evaluate(() => window.__PARALLAX__.game.state.yaw);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 90, y + 25, { steps: 4 });
+  await page.mouse.up();
+  await expect
+    .poll(() => page.evaluate(() => window.__PARALLAX__.game.state.yaw))
+    .toBeLessThan(yaw - 0.1);
+  await expect(page.locator("#portal-blue")).not.toHaveClass(/placed/);
+
+  await aimAtPanel(page, 0);
+  await page.mouse.click(x, y);
+  await expect(page.locator("#portal-blue")).toHaveClass(/placed/);
+
+  await aimAtPanel(page, 1);
+  await page.mouse.click(x, y, { button: "right" });
+  await expect(page.locator("#portal-orange")).toHaveClass(/placed/);
+  await noGLError(page);
+});
+
+test("the game recovers from unsupported fullscreen and suspends when the tab loses focus", async ({
+  page,
+}) => {
+  await fallbackMouse(page);
+  await page.addInitScript(() => {
+    Element.prototype.requestFullscreen = () =>
+      Promise.reject(new DOMException("Unavailable", "NotAllowedError"));
+  });
+  await start(page);
+  await page.locator("#fullscreen-button").click();
+  await expect(page.locator("#toast")).toContainText(
+    "Fullscreen is unavailable",
+  );
+  await page.locator("#help-button").click();
+  const help = page.locator("#help-dialog");
+  await expect(help).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(help).toBeHidden();
+  await expect
+    .poll(() => page.evaluate(() => window.__PARALLAX__.mode))
+    .toBe("playing");
+
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  const pause = page.locator("#pause-dialog");
+  await expect(pause).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(pause).toBeHidden();
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      value: true,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(pause).toBeVisible();
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, "hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(pause).toBeVisible();
+  await page.locator("#menu-button").click();
+  await expect(page.locator("#menu")).toBeVisible();
+  await noGLError(page);
+});
