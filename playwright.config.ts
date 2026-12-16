@@ -16,7 +16,10 @@ export default defineConfig({
     viewport: { width: 960, height: 720 },
     trace: "off",
     screenshot: "only-on-failure",
-    launchOptions: { args: ["--enable-webgl", "--ignore-gpu-blocklist"] },
+    launchOptions: {
+      chromiumSandbox: process.env.COVERAGE_LOCAL_SANDBOX === "1",
+      args: ["--enable-webgl", "--ignore-gpu-blocklist"],
+    },
   },
   webServer: {
     command: "npm run dev -- --host 127.0.0.1 --port 4175 --strictPort",

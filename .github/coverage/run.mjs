@@ -55,6 +55,7 @@ try {
   console.log('uncovered lines:',missing.join(',')||'none','; branch groups:',[...new Set(branches)].sort((a,b)=>a-b).join(',')||'none');
   console.log(file,exists?'measured':'unloaded',sum.lines.covered+'/'+sum.lines.total,sum.branches.covered+'/'+sum.branches.total);
  }
+ if(process.env.COVERAGE_OUTPUT)fs.writeFileSync(process.env.COVERAGE_OUTPUT,JSON.stringify(measured.toJSON()));
  console.log('TOTAL',totals.lines.covered+'/'+totals.lines.total,totals.branches.covered+'/'+totals.branches.total);
  if(!measured.files().length)throw Error('Browser did not return coverage');
 } finally {

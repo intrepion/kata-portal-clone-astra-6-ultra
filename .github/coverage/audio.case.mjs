@@ -54,3 +54,14 @@ test('cues schedule distinct voices, cap overlap and dispose if a source already
  audio.setEnabled(false);a.equal(audio.enabled,false);
  audio.dispose();a.ok(voices.every(v=>v.disconnected));
 });
+test('an absent audio API is harmless, and disposal ignores later changes',async()=>{
+ const h=harness();
+ globalThis.window={};
+ const disabled=new Soundscape();
+ await disabled.start();
+ disabled.play('click');
+ a.equal(h.read(),undefined);
+ disabled.dispose();
+ disabled.setEnabled(false);
+ a.deepEqual(h.written,[]);
+});

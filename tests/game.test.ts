@@ -301,3 +301,86 @@ test("an invalid level selection starts the first chamber and the ceiling clamps
   assert.ok(game.state.position.y < 5.25);
   assert.equal(game.state.velocity.y, 0);
 });
+
+test("ignored time and invalid inputs cannot corrupt chamber physics after a tab wakes", () => {
+  const game = new Game(Number.NaN);
+  const initial = structuredClone(game.state);
+  game.update(Number.NaN, idle);
+  game.update(-0.02, idle);
+  game.update(0, idle);
+  assert.deepEqual(game.state, initial);
+  game.update(2, {
+    forward: Number.POSITIVE_INFINITY,
+    strafe: Number.NaN,
+    jump: false,
+  });
+  close(game.state.elapsed, 0.1);
+  close(game.state.position.x, initial.position.x);
+  close(game.state.position.z, initial.position.z);
+  assert.ok(Number.isFinite(game.state.velocity.y));
+});
+
+test("restart clears portal, movement and held-jump state together", () => {
+  const game = new Game(0);
+  const events: string[] = [];
+  game.onEvent = (event) => events.push(event);
+  connect(game);
+  const jump = { ...idle, jump: true };
+  game.update(1 / 120, jump);
+  assert.equal(events.filter((event) => event === "jump").length, 1);
+  game.reset();
+  assert.deepEqual(game.state.portals, [null, null]);
+  assert.deepEqual(game.state.position, game.level.spawn);
+  assert.equal(game.state.elapsed, 0);
+  game.update(1 / 120, jump);
+  assert.equal(events.filter((event) => event === "jump").length, 2);
+});
+
+test("accelerating into both chamber limits stops the player at each wall", () => {
+  const game = new Game();
+  Object.assign(game.state.position, { x: 7.66, z: 9.66 });
+  advance(game, 0.2, { forward: -1, strafe: 1, jump: false });
+  close(game.state.position.x, 7.7);
+  close(game.state.position.z, 9.7);
+  close(game.state.velocity.x, 0);
+  close(game.state.velocity.z, 0);
+});
+
+test("interaction is inert without a cube or after a chamber is cleared", () => {
+  const empty = new Game(0);
+  const before = structuredClone(empty.state);
+  assert.equal(empty.interact(), false);
+  assert.deepEqual(empty.state, before);
+  const finished = new Game(1);
+  finished.state.cube = {
+    x: finished.state.position.x,
+    y: 1.6,
+    z: finished.state.position.z - 1,
+  };
+  finished.state.completed = true;
+  const cleared = structuredClone(finished.state);
+  assert.equal(finished.interact(), false);
+  advance(finished, 0.2, { ...idle, forward: 1 });
+  assert.deepEqual(finished.state, cleared);
+});
+
+test("portal placement copies and normalizes a valid panel without accepting invalid normals", () => {
+  const game = new Game(1);
+  const panel = game.level.portalPanels[0]!;
+  const candidate = {
+    position: { ...panel.position },
+    normal: { x: panel.normal.x * 4, y: 0, z: panel.normal.z * 4 },
+  };
+  assert.equal(game.setPortal(0, candidate), true);
+  assert.deepEqual(game.state.portals[0]?.normal, panel.normal);
+  candidate.position.x += 1;
+  assert.deepEqual(game.state.portals[0]?.position, panel.position);
+  assert.equal(
+    game.setPortal(1, {
+      position: { ...panel.position },
+      normal: { x: 0, y: 0, z: 0 },
+    }),
+    false,
+  );
+  assert.equal(game.state.portals[1], null);
+});

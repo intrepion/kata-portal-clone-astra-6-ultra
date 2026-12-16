@@ -4,6 +4,7 @@ import type { Game } from "../src/game";
 type DebugApp = {
   game: Game;
   mode: string;
+  camera: { isCamera: boolean };
   renderer: { getContext(): WebGLRenderingContext };
   aim(): { position: { x: number; y: number; z: number } } | null;
 };
@@ -358,6 +359,12 @@ test.describe("touchscreen layout", () => {
     await page.getByRole("button", { name: "Close instructions" }).tap();
     await page.locator("#start-button").tap();
     await expect(page.locator("#mobile-controls")).toBeVisible();
+    await page.locator("#touch-jump").tap();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__PARALLAX__.game.state.position.y),
+      )
+      .toBeGreaterThan(0.1);
     await expect(
       page.getByRole("button", { name: "Move forward", exact: true }),
     ).toBeVisible();
@@ -448,5 +455,185 @@ test("the game recovers from unsupported fullscreen and suspends when the tab lo
   await expect(pause).toBeVisible();
   await page.locator("#menu-button").click();
   await expect(page.locator("#menu")).toBeVisible();
+  await noGLError(page);
+});
+
+test("recovering in the last chamber preserves the best run and allows returning to the lab", async ({
+  page,
+}) => {
+  await fallbackMouse(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("parallax-progress"))
+      localStorage.setItem("parallax-progress", JSON.stringify({ 3: 1 }));
+  });
+  await start(page, 2);
+  await page.locator("#help-button").click();
+  await expect(page.locator("#help-dialog")).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => window.__PARALLAX__.mode))
+    .toBe("paused");
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(() => page.evaluate(() => window.__PARALLAX__.mode))
+    .toBe("playing");
+  await page.evaluate(() => {
+    window.__PARALLAX__.game.state.position.y = -8;
+  });
+  await expect(page.locator("#toast")).toContainText("A fresh perspective");
+  await page.evaluate(() => {
+    window.__PARALLAX__.game.state.cube!.y = -8;
+  });
+  await expect(page.locator("#toast")).toContainText("cube has returned");
+  await page.evaluate(() => {
+    const game = window.__PARALLAX__.game;
+    game.state.elapsed = 6;
+    const plate = game.level.button!;
+    game.state.cube = { x: plate.x, y: 0.55, z: plate.z };
+    game.state.position = { ...game.level.exit };
+    game.update(1 / 120, { forward: 0, strafe: 0, jump: false });
+  });
+  await expect(page.locator("#complete-dialog")).toBeVisible();
+  await expect(page.locator("#complete-message")).toContainText(
+    "All three chambers are complete",
+  );
+  expect(
+    await page.evaluate(
+      () => JSON.parse(localStorage.getItem("parallax-progress")!)["3"],
+    ),
+  ).toBe(1);
+  await page.getByRole("button", { name: /Back to the laboratory/ }).click();
+  await expect
+    .poll(() => page.evaluate(() => window.__PARALLAX__.mode))
+    .toBe("menu");
+  await noGLError(page);
+});
+
+test("a browser without WebGL shows an explicit startup error", async ({
+  page,
+  browserErrors,
+}) => {
+  await page.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (
+      kind: string,
+      ...args: unknown[]
+    ) {
+      if (kind.startsWith("webgl")) return null;
+      return Reflect.apply(original, this, [kind, ...args]);
+    } as typeof original;
+  });
+  const [error] = await Promise.all([
+    page.waitForEvent("pageerror"),
+    page.goto("/"),
+  ]);
+  expect(error.message).toBe("WebGL renderer could not be initialized.");
+  await expect(page.locator("#webgl-error")).toBeVisible();
+  expect(browserErrors.length).toBeGreaterThan(0);
+  expect(
+    browserErrors.every((message) =>
+      /Error creating WebGL context|WebGL renderer could not be initialized/.test(
+        message,
+      ),
+    ),
+  ).toBe(true);
+  browserErrors.length = 0;
+});
+
+test("pointer lock drives portal controls and a browser lock loss pauses play", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("parallax-progress", JSON.stringify([]));
+    let locked: Element | null = null;
+    Object.defineProperty(document, "pointerLockElement", {
+      configurable: true,
+      get: () => locked,
+    });
+    HTMLCanvasElement.prototype.requestPointerLock = function () {
+      locked = this;
+      document.dispatchEvent(new Event("pointerlockchange"));
+      return Promise.resolve();
+    };
+    document.exitPointerLock = () => {
+      locked = null;
+      document.dispatchEvent(new Event("pointerlockchange"));
+    };
+    let fullscreen: Element | null = null;
+    Object.defineProperty(document, "fullscreenElement", {
+      configurable: true,
+      get: () => fullscreen,
+    });
+    Element.prototype.requestFullscreen = function () {
+      fullscreen = this;
+      document.dispatchEvent(new Event("fullscreenchange"));
+      return Promise.resolve();
+    };
+    document.exitFullscreen = () => {
+      fullscreen = null;
+      document.dispatchEvent(new Event("fullscreenchange"));
+      return Promise.resolve();
+    };
+  });
+  await start(page);
+  expect(await page.evaluate(() => window.__PARALLAX__.camera.isCamera)).toBe(
+    true,
+  );
+  await page.getByRole("button", { name: "Enter fullscreen" }).click();
+  await page.getByRole("button", { name: "Exit fullscreen" }).click();
+  await expect(
+    page.getByRole("button", { name: "Enter fullscreen" }),
+  ).toBeVisible();
+  await page.evaluate(() => {
+    window.__PARALLAX__.game.state.pitch = 1.35;
+  });
+  await frame(page);
+  expect(await page.evaluate(() => window.__PARALLAX__.aim())).toBeNull();
+  await page.keyboard.press("Digit1");
+  await expect(page.locator("#toast")).toContainText(
+    "Portals attach to the pale",
+  );
+  expect(
+    await page.evaluate(() => window.__PARALLAX__.game.state.portals[0]),
+  ).toBeNull();
+  const canvas = page.locator("#game-canvas");
+  await expect
+    .poll(() => page.evaluate(() => document.pointerLockElement?.id))
+    .toBe("game-canvas");
+  await page.keyboard.press("KeyH");
+  await expect(page.locator("#toast")).toContainText("Place a blue portal");
+  await page.keyboard.press("KeyE");
+  await expect(page.locator("#toast")).toContainText("Look at a nearby cube");
+  await aimAtPanel(page, 0);
+  await canvas.dispatchEvent("pointerdown", { button: 0 });
+  expect(
+    await page.evaluate(() => window.__PARALLAX__.game.state.portals[0]),
+  ).not.toBeNull();
+  await aimAtPanel(page, 1);
+  await canvas.dispatchEvent("pointerdown", { button: 2 });
+  expect(
+    await page.evaluate(() => window.__PARALLAX__.game.state.portals[1]),
+  ).not.toBeNull();
+  const yaw = await page.evaluate(() => window.__PARALLAX__.game.state.yaw);
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new PointerEvent("pointermove", { movementX: 40, movementY: -10 }),
+    ),
+  );
+  expect(
+    await page.evaluate(() => window.__PARALLAX__.game.state.yaw),
+  ).toBeLessThan(yaw);
+  await page.evaluate(() => document.exitPointerLock());
+  await expect(page.locator("#pause-dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(() => page.evaluate(() => window.__PARALLAX__.mode))
+    .toBe("playing");
+  await page.keyboard.press("Space");
+  await expect
+    .poll(() => page.evaluate(() => window.__PARALLAX__.game.state.position.y))
+    .toBeGreaterThan(0.1);
+  await page.getByRole("link", { name: "Parallax home" }).click();
+  await expect(page.locator("#pause-dialog")).toBeVisible();
   await noGLError(page);
 });
